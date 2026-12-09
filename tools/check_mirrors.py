@@ -49,7 +49,8 @@ _BASE_ALLOWED_ORIGINS = frozenset(
     }
 )
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
-_NUMERICISH_LABEL_RE = re.compile(r"^[0-9a-fA-FxX]+$")
+_UNICODE_DOTS_RE = re.compile(r"[\u3002\uff0e\uff61]")
+_NUMERIC_IPV4_LABEL_RE = re.compile(r"^(?:[0-9]+|0[xX][0-9a-fA-F]+)$")
 
 
 def _loads_strict(text: str) -> dict:
@@ -75,12 +76,27 @@ def _format_origin(origin: tuple[str, str, int]) -> str:
     return f"{scheme}://{host}:{port}"
 
 
+def _canonical_host(raw_host: str) -> str:
+    host = raw_host.strip().strip("[]")
+    if not host:
+        raise ValueError("URL has no host")
+    if isinstance(_ip_literal(host), ipaddress.IPv6Address):
+        return host.lower()
+    host = _UNICODE_DOTS_RE.sub(".", host).rstrip(".")
+    if not host or "" in host.split("."):
+        raise ValueError(f"invalid hostname: {raw_host!r}")
+    if not host.isascii():
+        try:
+            host = host.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise ValueError(f"invalid hostname: {raw_host!r}") from exc
+    return host.lower()
+
+
 def _url_origin(url: str) -> tuple[str, str, int]:
     parsed = urllib.parse.urlparse(url)
     scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if not host:
-        raise ValueError("URL has no host")
+    host = _canonical_host(parsed.hostname or "")
     try:
         port = parsed.port
     except ValueError as exc:
@@ -103,8 +119,11 @@ def _origin_from_allowlist_entry(entry: object) -> tuple[str, str, int] | None:
         if not isinstance(scheme, str) or not isinstance(host, str) or type(port) is not int:
             return None
         scheme = scheme.lower()
-        host = host.lower().strip().strip("[]").rstrip(".")
-        if not host or not 1 <= port <= 65535:
+        try:
+            host = _canonical_host(host)
+        except ValueError:
+            return None
+        if not 1 <= port <= 65535:
             return None
         return (scheme, host, port)
     if not isinstance(entry, str):
@@ -180,7 +199,9 @@ def _is_non_canonical_numeric_ipv4(host: str) -> bool:
         socket.inet_aton(normalized)
         return True
     except OSError:
-        return all(label and _NUMERICISH_LABEL_RE.fullmatch(label) for label in labels)
+        return 1 <= len(labels) <= 4 and all(
+            bool(_NUMERIC_IPV4_LABEL_RE.fullmatch(label)) for label in labels
+        )
 
 
 def _is_non_global_ip(host: str) -> bool:

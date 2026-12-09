@@ -21,8 +21,17 @@ import check_mirrors
 class RedirectTests(unittest.TestCase):
     def _check(self, status: int, target: str, client: str):
         host = "witness.example" if client.startswith("capture") else "api.github.com"
+        second_host = (
+            "witness-mirror.example"
+            if client.startswith("capture")
+            else "raw.githubusercontent.com"
+        )
         start_url = f"https://{host}/allowed"
-        followed_url = f"https://{host}/followed"
+        followed_url = (
+            f"https://{host}/followed"
+            if target == "relative"
+            else f"https://{second_host}/followed"
+        )
         location = "/followed" if target == "relative" else followed_url
         body = b'{"synthetic":"checkpoint"}' if client == "capture-post" else None
         seen: list[tuple[str, str, bytes]] = []
@@ -43,7 +52,7 @@ class RedirectTests(unittest.TestCase):
                 response.msg = "OK" if response_status == 200 else "Found"
                 return response
 
-        allowed = frozenset({("https", host, 443)})
+        allowed = frozenset({("https", host, 443), ("https", second_host, 443)})
         if client.startswith("capture"):
             opener = urllib.request.build_opener(
                 FakeNetwork(), capture_witness_receipt._make_redirect_handler(allowed)

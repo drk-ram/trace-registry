@@ -221,11 +221,47 @@ class CaptureTests(unittest.TestCase):
                 self.assertIn("non-global IP literal", reason)
 
     def test_rejects_non_canonical_numeric_ipv4_hosts(self):
-        for host in ("0177.0.0.1", "127.1", "127.0.1", "10.1", "0x7f.0.0.1", "0x7f000001", "2130706433"):
+        for host in (
+            "0177.0.0.1",
+            "08.0.0.1",
+            "127.1",
+            "127.0.1",
+            "10.1",
+            "0x7f.0.0.1",
+            "0x7f000001",
+            "0x100000000",
+            "2130706433",
+            "99999999999",
+        ):
             with self.subTest(host=host):
                 reason = cwr.check_url_allowed(f"https://{host}/capture", frozenset({host}))
                 self.assertIsNotNone(reason)
                 self.assertIn("non-canonical numeric IPv4", reason)
+        for hex_domain in ("face.cafe", "dead.beef", "cafe.babe"):
+            with self.subTest(hex_domain=hex_domain):
+                self.assertIsNone(
+                    cwr.check_url_allowed(
+                        f"https://{hex_domain}/capture", frozenset({hex_domain})
+                    )
+                )
+
+    def test_rejects_idna_and_unicode_dot_loopback_or_internal_hosts(self):
+        for host, expected in (
+            ("１２７.０.０.１", "non-global IP literal"),
+            ("１６９.２５４.１６９.２５４", "non-global IP literal"),
+            ("０177.0.0.1", "non-canonical numeric IPv4"),
+            ("metadata.google.internal。", "internal hostname"),
+            ("localhost．", "internal hostname"),
+            ("api｡internal", "internal hostname"),
+            ("a..b.example", "cannot parse URL"),
+        ):
+            with self.subTest(host=host):
+                reason = cwr.check_url_allowed(
+                    f"https://{host}/capture",
+                    frozenset({host, ("https", host, 443)}),
+                )
+                self.assertIsNotNone(reason)
+                self.assertIn(expected, reason)
 
     def test_rejects_internal_or_single_label_hostnames(self):
         for host in (

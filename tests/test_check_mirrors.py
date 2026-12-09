@@ -262,7 +262,18 @@ class TestSSRFGuard(unittest.TestCase):
         self.assertIn(("https", "8.8.8.8", 443), hosts)
 
     def test_non_canonical_numeric_ipv4_is_rejected_and_not_allowlisted(self):
-        for host in ("0177.0.0.1", "127.1", "127.0.1", "10.1", "0x7f.0.0.1", "0x7f000001", "2130706433"):
+        for host in (
+            "0177.0.0.1",
+            "08.0.0.1",
+            "127.1",
+            "127.0.1",
+            "10.1",
+            "0x7f.0.0.1",
+            "0x7f000001",
+            "0x100000000",
+            "2130706433",
+            "99999999999",
+        ):
             with self.subTest(host=host):
                 reason = check_mirrors._check_url_allowed(
                     f"https://{host}/head",
@@ -274,6 +285,40 @@ class TestSSRFGuard(unittest.TestCase):
                 self.assertNotIn(
                     ("https", host, 443),
                     check_mirrors._allowed_hosts_from_config(config),
+                )
+        for hex_domain in ("face.cafe", "dead.beef", "cafe.babe"):
+            with self.subTest(hex_domain=hex_domain):
+                self.assertIsNone(
+                    check_mirrors._check_url_allowed(
+                        f"https://{hex_domain}/head", frozenset({hex_domain})
+                    )
+                )
+                hosts = check_mirrors._allowed_hosts_from_config(
+                    {"canonical": {"head_api": f"https://{hex_domain}/head"}}
+                )
+                self.assertIn(("https", hex_domain, 443), hosts)
+
+    def test_idna_and_unicode_dot_loopback_or_internal_hosts_are_rejected(self):
+        for host, expected in (
+            ("１２７.０.０.１", "non-global IP literal"),
+            ("１６９.２５４.１６９.２５４", "non-global IP literal"),
+            ("０177.0.0.1", "non-canonical numeric IPv4"),
+            ("metadata.google.internal。", "internal hostname"),
+            ("localhost．", "internal hostname"),
+            ("api｡internal", "internal hostname"),
+            ("a..b.example", "cannot parse URL"),
+        ):
+            with self.subTest(host=host):
+                reason = check_mirrors._check_url_allowed(
+                    f"https://{host}/head",
+                    frozenset({host, ("https", host, 443)}),
+                )
+                self.assertIsNotNone(reason)
+                self.assertIn(expected, reason)
+                config = {"canonical": {"head_api": f"https://{host}/head"}}
+                self.assertEqual(
+                    check_mirrors._allowed_hosts_from_config(config),
+                    check_mirrors._BASE_ALLOWED_ORIGINS,
                 )
 
     def test_explicit_allowlist_does_not_override_non_global_ip_refusal(self):
