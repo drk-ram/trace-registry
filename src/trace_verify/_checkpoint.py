@@ -121,14 +121,21 @@ def _field_type_problem(fields: dict) -> str | None:
 _UNSET = object()
 
 
-def _validate_consistency_proof(consistency_proof: object, prev_size: int, mmr_size: int) -> None:
+def _validate_consistency_proof(
+    consistency_proof: object,
+    prev_size: int,
+    mmr_size: int,
+    prev_root: str | None = None,
+    root: str | None = None,
+) -> None:
     """Validate that consistency_proof is a well-formed ConsistencyProof with
-    64-char lowercase hex digests and that its sizes are the checkpoint's own:
-    ``size_a == prev_size`` and ``size_b == mmr_size``.
+    64-char lowercase hex digests, that its sizes are the checkpoint's own
+    (``size_a == prev_size`` and ``size_b == mmr_size``), and when ``prev_root``
+    and ``root`` are provided that it cryptographically verifies against them.
 
     The signature does not cover ``consistency_proof``, so without this binding
     a validly signed checkpoint could carry a proof for a different pair of
-    sizes and only a full adjacent-link check would notice.
+    sizes or tampered digests and only a full adjacent-link check would notice.
     """
     if isinstance(consistency_proof, dict):
         try:
@@ -212,6 +219,17 @@ def _validate_consistency_proof(consistency_proof: object, prev_size: int, mmr_s
     ):
         if not isinstance(h, str) or not _HEX_32_RE.fullmatch(h):
             raise ValueError("consistency_proof digest must be 64 lowercase hex characters")
+    if prev_root is not None and root is not None:
+        if not _mmr.verify_consistency(
+            bytes.fromhex(prev_root),
+            prev_size,
+            bytes.fromhex(root),
+            mmr_size,
+            consistency_proof,
+        ):
+            raise ValueError(
+                "consistency_proof does not verify against checkpoint prev_root and root"
+            )
 
 
 def _validate_checkpoint_fields(
@@ -243,8 +261,8 @@ def _validate_checkpoint_fields(
         raise ValueError(
             f"checkpoint mmr_size must be a valid MMR node count, got {fields['mmr_size']}"
         )
-    if not 0 <= fields["prev_size"] < fields["mmr_size"]:
-        raise ValueError("checkpoint prev_size must satisfy 0 <= prev_size < mmr_size")
+    if not 0 <= fields["prev_size"] <= fields["mmr_size"]:
+        raise ValueError("checkpoint prev_size must satisfy 0 <= prev_size <= mmr_size")
     if fields["prev_size"] > 0 and not _is_valid_mmr_size(fields["prev_size"]):
         raise ValueError(
             "checkpoint prev_size must be a valid MMR node count when non-zero, "
@@ -261,12 +279,23 @@ def _validate_checkpoint_fields(
             raise ValueError("first checkpoint prev_root must be empty")
         if consistency_proof is not None:
             raise ValueError("first checkpoint must not carry consistency_proof")
+    elif fields["prev_size"] == fields["mmr_size"]:
+        if fields["prev_root"] != fields["root"]:
+            raise ValueError("no-growth checkpoint prev_root must equal root")
+        if consistency_proof is not None:
+            raise ValueError("no-growth checkpoint must not carry consistency_proof")
     else:
         if not _HEX_32_RE.fullmatch(fields["prev_root"]):
             raise ValueError("checkpoint prev_root must be 64 lowercase hex characters")
         if consistency_proof is None:
             raise ValueError("non-initial checkpoint must carry consistency_proof")
-        _validate_consistency_proof(consistency_proof, fields["prev_size"], fields["mmr_size"])
+        _validate_consistency_proof(
+            consistency_proof,
+            fields["prev_size"],
+            fields["mmr_size"],
+            fields["prev_root"],
+            fields["root"],
+        )
 
 
 @dataclass

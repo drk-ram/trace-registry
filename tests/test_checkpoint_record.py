@@ -141,7 +141,17 @@ class TestCheckpointRecord(unittest.TestCase):
             ("v_2", _signed_checkpoint(v=2)),
             ("wrong_kind", _signed_checkpoint(kind="other")),
             ("mmr_size_0", _signed_checkpoint(mmr_size=0)),
-            ("prev_size_eq_mmr_size", _signed_checkpoint(mmr_size=3, prev_size=3, prev_root="bb" * 32)),
+            ("prev_size_gt_mmr_size", _signed_checkpoint(mmr_size=3, prev_size=4, prev_root="aa" * 32)),
+            ("prev_size_eq_mmr_size_mismatch_root", _signed_checkpoint(mmr_size=3, prev_size=3, prev_root="bb" * 32)),
+            (
+                "prev_size_eq_mmr_size_with_proof",
+                _signed_checkpoint(
+                    mmr_size=3,
+                    prev_size=3,
+                    prev_root="aa" * 32,
+                    consistency_proof=_signed_continuation_checkpoint().consistency_proof,
+                ),
+            ),
             ("uppercase_root", _signed_checkpoint(root="AA" * 32)),
         ):
             with self.subTest(offline_case=label):
@@ -306,6 +316,24 @@ class TestCheckpointRecord(unittest.TestCase):
                 "wrong_witness_path_length",
                 replace(proof, witness=witness_with_extra_node),
                 "witness path length must match the MMR structure",
+            ),
+            (
+                "tampered_old_peak_digest",
+                replace(proof, old_peaks=("00" * 32,) + proof.old_peaks[1:]),
+                "consistency_proof does not verify against checkpoint prev_root and root",
+            ),
+            (
+                "tampered_new_peak_digest",
+                replace(proof, new_peaks=("00" * 32,) + proof.new_peaks[1:]),
+                "consistency_proof does not verify against checkpoint prev_root and root",
+            ),
+            (
+                "tampered_witness_digest",
+                replace(
+                    proof,
+                    witness=(("00" * 32,) + proof.witness[0][1:],) + proof.witness[1:],
+                ),
+                "consistency_proof does not verify against checkpoint prev_root and root",
             ),
         ):
             with self.subTest(case=label):
